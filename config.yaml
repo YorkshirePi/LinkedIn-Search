@@ -1,0 +1,75 @@
+# =============================================================================
+# Identify SGRT social-post search — configuration
+# =============================================================================
+# The search combines THREE concept groups with AND logic. A post must match
+# something from each group to be interesting:
+#
+#   (employer)  AND  (product: Identify SGRT)  AND  (integration topic)
+#
+# Edit the term lists below to widen or narrow the net. Terms inside a group
+# are OR'd together; the three groups are AND'd together.
+# -----------------------------------------------------------------------------
+
+# Criterion 1 — posted by / referring to an employee of these companies.
+# A web search can't verify employment, so we match the company name in the
+# post text or profile. Results are ranked higher when the employer term and a
+# person/role signal both appear (see scoring below).
+employers:
+  - "Varian"
+  - "Siemens Healthineers"
+  - "Varian Medical Systems"
+
+# Criterion 2 — refers to the Identify SGRT system.
+# "Identify" is a common English word, so we pair it with SGRT / surface-guidance
+# context to cut noise. Each entry here is used as one product clause.
+product_terms:
+  - '"Identify" SGRT'
+  - '"Identify" "surface guided"'
+  - '"Identify" "surface guidance"'
+  - '"Identify guidance"'
+  - '"Identify" motion management'
+
+# Criterion 3 — refers to interoperability / interface / beam hold / integration
+# with the Halcyon or Ethos linac.
+integration_terms:
+  - '"beam hold"'
+  - '"beam-hold"'
+  - "interoperability"
+  - "interface"
+  - "integration"
+  - "interlock"
+  - "Halcyon"
+  - "Ethos"
+  - '"HyperSight"'          # remove if too noisy
+
+# Signals that a poster is a person/employee (used only for ranking, not filtering).
+person_signals:
+  - "Varian"
+  - "Siemens"
+  - "product manager"
+  - "clinical"
+  - "field"
+  - "application"
+  - "physicist"
+  - "engineer"
+  - "we"
+  - "our team"
+  - "proud"
+  - "excited"
+
+# Sites to search. Leave `sites` empty to search the whole web.
+# The first entry is treated as the "primary" (LinkedIn) for the offline links.
+sites:
+  - "linkedin.com"
+  - "x.com"
+  - "twitter.com"
+  - "researchgate.net"
+  - "youtube.com"
+
+# How many result pages (10 results each) to pull per query for API backends.
+# Google Custom Search allows up to 10 pages (100 results) per query.
+pages_per_query: 2
+
+# Minimum score (0-3, how many of the three concept groups appear in the
+# title+snippet) required to keep a result. 2 is a good default.
+min_score: 2

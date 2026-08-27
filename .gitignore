@@ -1,0 +1,14 @@
+# Secrets
+.env
+
+# Generated output
+results_*.json
+results_*.csv
+results_*_links.json
+results_*_links.md
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
