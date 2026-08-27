@@ -319,6 +319,115 @@ def write_links(links: list[dict], out_stem: str) -> None:
 
 
 # --------------------------------------------------------------------------- #
+# State tracking (so a scheduled run reports only NEW hits)
+# --------------------------------------------------------------------------- #
+def load_state(path: str) -> dict:
+    p = Path(path)
+    if not p.exists():
+        return {"seen": {}}
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+        data.setdefault("seen", {})
+        return data
+    except (json.JSONDecodeError, OSError):
+        print(f"    ! could not read state file {path}; starting fresh.", file=sys.stderr)
+        return {"seen": {}}
+
+
+def save_state(path: str, state: dict) -> None:
+    Path(path).write_text(json.dumps(state, indent=2, ensure_ascii=False), encoding="utf-8")
+
+
+def split_new(results: list[Result], state: dict) -> list[Result]:
+    """Return results whose link isn't already in state; record all as seen."""
+    seen = state["seen"]
+    now = dt.datetime.now().isoformat(timespec="seconds")
+    new: list[Result] = []
+    for r in results:
+        if r.link not in seen:
+            new.append(r)
+        seen[r.link] = seen.get(r.link, now)  # keep first-seen timestamp
+    return new
+
+
+# --------------------------------------------------------------------------- #
+# Email delivery
+# --------------------------------------------------------------------------- #
+def _results_html(results: list[Result], title: str) -> str:
+    rows = []
+    for r in results:
+        rows.append(
+            "<tr>"
+            f"<td style='text-align:center'>{r.score}</td>"
+            f"<td>{r.matched_groups}</td>"
+            f"<td><a href='{r.link}'>{(r.title or r.link)[:120]}</a>"
+            f"<div style='color:#555;font-size:12px'>{r.snippet[:200]}</div></td>"
+            f"<td>{r.site or ''}</td>"
+            "</tr>"
+        )
+    return (
+        f"<h2>{title}</h2>"
+        f"<p>{len(results)} new result(s).</p>"
+        "<table border='1' cellpadding='6' cellspacing='0' "
+        "style='border-collapse:collapse;font-family:sans-serif;font-size:14px'>"
+        "<tr><th>Score</th><th>Matched</th><th>Result</th><th>Site</th></tr>"
+        + "".join(rows) + "</table>"
+    )
+
+
+def _results_text(results: list[Result], title: str) -> str:
+    lines = [title, f"{len(results)} new result(s).", ""]
+    for r in results:
+        lines += [f"[{r.score}] {r.title}", f"    {r.link}",
+                  f"    {r.matched_groups} | {r.site or ''}", ""]
+    return "\n".join(lines)
+
+
+def send_email(results: list[Result], subject: str) -> bool:
+    """Send new results via SMTP. Returns True on success. Config from env."""
+    import smtplib
+    from email.message import EmailMessage
+
+    host = os.environ.get("SMTP_HOST")
+    to_addr = os.environ.get("EMAIL_TO")
+    from_addr = os.environ.get("EMAIL_FROM") or os.environ.get("SMTP_USER")
+    if not host or not to_addr or not from_addr:
+        print("    ! email skipped: set SMTP_HOST, EMAIL_TO and EMAIL_FROM/SMTP_USER "
+              "in .env (see .env.example).", file=sys.stderr)
+        return False
+
+    port = int(os.environ.get("SMTP_PORT", "587"))
+    user = os.environ.get("SMTP_USER")
+    password = os.environ.get("SMTP_PASSWORD")
+    use_starttls = os.environ.get("SMTP_STARTTLS", "true").lower() != "false"
+    use_ssl = os.environ.get("SMTP_SSL", "false").lower() == "true"
+
+    msg = EmailMessage()
+    msg["Subject"] = subject
+    msg["From"] = from_addr
+    msg["To"] = to_addr
+    msg.set_content(_results_text(results, subject))
+    msg.add_alternative(_results_html(results, subject), subtype="html")
+
+    try:
+        if use_ssl:
+            server = smtplib.SMTP_SSL(host, port, timeout=30)
+        else:
+            server = smtplib.SMTP(host, port, timeout=30)
+        with server:
+            if use_starttls and not use_ssl:
+                server.starttls()
+            if user and password:
+                server.login(user, password)
+            server.send_message(msg)
+    except Exception as e:  # noqa: BLE001 - report any SMTP/network failure
+        print(f"    ! email failed: {e}", file=sys.stderr)
+        return False
+    print(f"    Emailed {len(results)} new result(s) to {to_addr}.")
+    return True
+
+
+# --------------------------------------------------------------------------- #
 # Main
 # --------------------------------------------------------------------------- #
 def main() -> None:
@@ -330,6 +439,12 @@ def main() -> None:
     ap.add_argument("--min-score", type=int, default=None,
                     help="Override min_score from config (0-3).")
     ap.add_argument("--env", default=".env", help="Path to .env file.")
+    ap.add_argument("--state", default=None,
+                    help="Path to a state file. When set, only results not seen in a "
+                         "previous run are reported (used by the weekly scheduled run).")
+    ap.add_argument("--email", action="store_true",
+                    help="Email the new results via SMTP (config in .env). "
+                         "Only sends when there is at least one new result.")
     args = ap.parse_args()
 
     load_dotenv(args.env)
@@ -359,10 +474,30 @@ def main() -> None:
     results = [r for r in dedupe(results) if r.score >= cfg.min_score]
     results.sort(key=lambda r: (r.score, r.person_hint), reverse=True)
 
+    # State: narrow to new results and remember what we've seen.
+    state = None
+    if args.state:
+        state = load_state(args.state)
+        total = len(results)
+        results = split_new(results, state)
+        save_state(args.state, state)
+        print(f"\n{len(results)} new of {total} matching result(s) "
+              f"(state: {args.state}).")
+
     if not results:
-        print("\nNo results met the score threshold. Try lowering --min-score, "
-              "widening terms in config.yaml, or using --backend links for manual review.")
+        msg = "No new results this run." if args.state else (
+            "No results met the score threshold. Try lowering --min-score, "
+            "widening terms in config.yaml, or using --backend links for manual review.")
+        print(f"\n{msg}")
+        if args.email:
+            print("    Email skipped: nothing new to send.")
+        return
+
     write_outputs(results, out_stem)
+
+    if args.email:
+        subject = f"[Identify SGRT watch] {len(results)} new post(s) — {dt.date.today()}"
+        send_email(results, subject)
 
 
 if __name__ == "__main__":

@@ -78,6 +78,49 @@ API calls, so keep an eye on the query count printed at startup.
 python search_identify.py --backend serpapi
 ```
 
+## Scheduled weekly run (email me only new hits)
+
+The weekly run uses two extra flags on top of the `google` backend:
+
+- `--state seen_state.json` — remembers every result URL it has already
+  reported, so each week you only get **new** posts, not the whole list again.
+- `--email` — emails those new hits via SMTP (only when there's at least one).
+
+Run it once by hand first to confirm it works:
+
+```bash
+# fill in .env: GOOGLE_API_KEY, GOOGLE_CSE_ID, and the SMTP_* / EMAIL_* settings
+python search_identify.py --backend google --state seen_state.json --email
+```
+
+Then schedule it. Wrapper scripts are included:
+
+**Linux / macOS (cron)** — edit your crontab with `crontab -e` and add (use the
+**absolute** path; every Monday 08:00):
+
+```cron
+0 8 * * 1  /full/path/to/LinkedIn-Search/weekly_run.sh >> /full/path/to/LinkedIn-Search/weekly.log 2>&1
+```
+
+`weekly_run.sh` `cd`s into the project, runs the search with state + email, and
+you can uncomment a line in it to activate a virtualenv.
+
+**Windows (Task Scheduler)** — in an Administrator prompt (every Monday 08:00):
+
+```bat
+schtasks /Create /TN "IdentifySGRTWatch" /SC WEEKLY /D MON /ST 08:00 ^
+    /TR "C:\full\path\to\LinkedIn-Search\weekly_run.bat"
+```
+
+Email tips:
+- For **Gmail** you must use an *App password*
+  (https://myaccount.google.com/apppasswords), not your normal password, and
+  keep `SMTP_HOST=smtp.gmail.com`, `SMTP_PORT=587`.
+- For an SSL-only server (port 465) set `SMTP_STARTTLS=false` and `SMTP_SSL=true`.
+- The email has a scored table of new posts with clickable links; the same
+  results are also written to the CSV/JSON files.
+- Delete `seen_state.json` to reset and treat everything as new again.
+
 ## Output
 
 - `results_<timestamp>.csv` / `.json` — one row per unique result with:

@@ -7,6 +7,10 @@ results_*.csv
 results_*_links.json
 results_*_links.md
 
+# Weekly-run state and logs
+seen_state.json
+weekly.log
+
 # Python
 __pycache__/
 *.pyc
